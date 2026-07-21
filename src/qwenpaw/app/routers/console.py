@@ -560,6 +560,8 @@ async def post_console_chat_task(
     )
 
     async def _run() -> None:
+        from ..inbox_store import append_event as append_inbox_event
+
         last_response: Optional[Dict[str, Any]] = None
         try:
             async for sse_line in console_channel.stream_one(
@@ -575,6 +577,17 @@ async def post_console_chat_task(
                 "status": "failed",
                 "error": {"message": "Task cancelled"},
             }
+            await append_inbox_event(
+                agent_id=workspace.agent_id,
+                source_type="background_task",
+                source_id=task_id,
+                event_type="background_task_cancelled",
+                status="error",
+                severity="error",
+                title="Background task cancelled",
+                body=f"Task {task_id} was cancelled.",
+                payload={"task_id": task_id},
+            )
             return
         except Exception as exc:
             bg.status = "finished"
@@ -583,6 +596,17 @@ async def post_console_chat_task(
                 "status": "failed",
                 "error": {"message": str(exc)},
             }
+            await append_inbox_event(
+                agent_id=workspace.agent_id,
+                source_type="background_task",
+                source_id=task_id,
+                event_type="background_task_failed",
+                status="error",
+                severity="error",
+                title="Background task failed",
+                body=f"Task {task_id} failed: {exc}",
+                payload={"task_id": task_id, "error": str(exc)},
+            )
             return
 
         bg.status = "finished"
@@ -599,6 +623,22 @@ async def post_console_chat_task(
                 "session_id": session_id,
                 "output": [],
             }
+        # Build completion body with response type summary when available
+        body = f"Background task {task_id} completed."
+        resp_type = (last_response or {}).get("type", "")
+        if resp_type:
+            body += f" Response type: {resp_type}."
+        await append_inbox_event(
+            agent_id=workspace.agent_id,
+            source_type="background_task",
+            source_id=task_id,
+            event_type="background_task_completed",
+            status="success",
+            severity="info",
+            title="Background task completed",
+            body=body,
+            payload={"task_id": task_id},
+        )
 
     atask = asyncio.create_task(_run())
     bg.asyncio_task = atask

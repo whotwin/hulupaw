@@ -9,6 +9,7 @@ from typing import Any, Dict, Literal, Optional, Union
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from apscheduler.events import (
+    EVENT_JOB_ERROR,
     EVENT_JOB_MAX_INSTANCES,
     EVENT_JOB_MISSED,
     JobExecutionEvent,
@@ -378,7 +379,7 @@ class CronManager(ManagerBase):
     # ----- internal -----
 
     def _register_scheduler_listeners(self) -> None:
-        mask = EVENT_JOB_MISSED | EVENT_JOB_MAX_INSTANCES
+        mask = EVENT_JOB_MISSED | EVENT_JOB_MAX_INSTANCES | EVENT_JOB_ERROR
         self._scheduler.add_listener(self._on_scheduler_event, mask=mask)
 
     def _on_scheduler_event(
@@ -389,6 +390,8 @@ class CronManager(ManagerBase):
             asyncio.create_task(self._handle_job_missed(event))
         elif event.code == EVENT_JOB_MAX_INSTANCES:
             asyncio.create_task(self._handle_job_max_instances(event))
+        elif event.code == EVENT_JOB_ERROR:
+            asyncio.create_task(self._handle_job_error(event))
 
     async def _handle_job_missed(self, event: JobExecutionEvent) -> None:
         job_id = event.job_id
@@ -442,6 +445,42 @@ class CronManager(ManagerBase):
         )
         await self._record_skipped(job, error_msg)
 
+    async def _handle_job_error(self, event: JobExecutionEvent) -> None:
+        job_id = event.job_id
+        if job_id in INTERNAL_JOB_IDS:
+            return
+
+        job = await self._repo.get_job(job_id)
+        if not job:
+            return
+
+        error_msg = (
+            str(event.exception) if event.exception else "unknown error"
+        )
+        logger.warning(
+            "cron job error from scheduler: job_id=%s error=%s",
+            job_id,
+            error_msg,
+        )
+        try:
+            await append_inbox_event(
+                agent_id=self._agent_id,
+                source_type="cron",
+                source_id=job_id,
+                event_type="cron_job_error",
+                status="error",
+                severity="error",
+                title=f"Cron job error: {job.name}",
+                body=f"Scheduler reported error: {error_msg}",
+                payload={
+                    "job_id": job_id,
+                    "job_name": job.name,
+                    "error": error_msg,
+                },
+            )
+        except Exception:
+            logger.exception("failed to append cron job error event")
+
     async def _record_skipped(self, job: CronJobSpec, error_msg: str) -> None:
         if job.id is None:
             logger.error(
@@ -474,6 +513,25 @@ class CronManager(ManagerBase):
             limit=CRON_HISTORY_LIMIT,
         )
         self._history[job.id] = records
+
+        try:
+            await append_inbox_event(
+                agent_id=self._agent_id,
+                source_type="cron",
+                source_id=job.id,
+                event_type="cron_job_skipped",
+                status="error",
+                severity="warning",
+                title=f"Cron job skipped: {job.name}",
+                body=error_msg,
+                payload={
+                    "job_id": job.id,
+                    "job_name": job.name,
+                    "error": error_msg,
+                },
+            )
+        except Exception:
+            logger.exception("failed to append cron skipped event")
 
     async def _register_or_update(self, spec: CronJobSpec) -> None:
         # Validate and build trigger first. If schedule is invalid, fail fast
@@ -588,10 +646,17 @@ class CronManager(ManagerBase):
         if not job:
             return
 
-        await self._execute_once(
-            job,
-            trigger="scheduled",
-        )
+        try:
+            await self._execute_once(
+                job,
+                trigger="scheduled",
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception(
+                "cron _scheduled_callback unhandled error: job_id=%s", job_id,
+            )
 
         # refresh next_run
         aps_job = self._scheduler.get_job(job_id)
@@ -634,6 +699,19 @@ class CronManager(ManagerBase):
             raise
         except Exception:  # pylint: disable=broad-except
             logger.exception("heartbeat run failed")
+            try:
+                await append_inbox_event(
+                    agent_id=self._agent_id,
+                    source_type="heartbeat",
+                    source_id="_heartbeat",
+                    event_type="heartbeat_error",
+                    status="error",
+                    severity="error",
+                    title="Heartbeat execution failed",
+                    body="Heartbeat encountered an error. Check server logs.",
+                )
+            except Exception:
+                logger.exception("failed to append heartbeat error event")
 
     async def _dream_callback(self) -> None:
         """Run one dream-based memory optimization task."""
@@ -703,7 +781,6 @@ class CronManager(ManagerBase):
                     job.id,
                     repr(e),
                 )
-                raise
             finally:
                 st.last_run_at = self._now_in_job_timezone(job)
                 self._states[job.id] = st
@@ -778,4 +855,41 @@ class CronManager(ManagerBase):
                         except Exception:  # pylint: disable=broad-except
                             logger.exception(
                                 "failed to append cron result inbox event",
+                            )
+                else:
+                    # execution failed — notify user via inbox + push store
+                    try:
+                        await append_inbox_event(
+                            agent_id=self._agent_id,
+                            source_type="cron",
+                            source_id=job.id,
+                            event_type="cron_execution_error",
+                            status="error",
+                            severity="error",
+                            title=f"Cron execution failed: {job.name}",
+                            body=f"Task execution error: {st.last_error}",
+                            payload={
+                                "job_id": job.id,
+                                "job_name": job.name,
+                                "task_type": job.task_type,
+                                "trigger": trigger,
+                                "error": st.last_error,
+                            },
+                        )
+                    except Exception:
+                        logger.exception(
+                            "failed to append cron error event",
+                        )
+                    # push real-time console message
+                    session_id = job.dispatch.target.session_id
+                    if session_id:
+                        try:
+                            error_text = (
+                                f"❌ Cron job [{job.name}] failed: "
+                                f"{st.last_error}"
+                            )
+                            await push_store_append(session_id, error_text)
+                        except Exception:
+                            logger.exception(
+                                "failed to push cron error message",
                             )
