@@ -1,0 +1,42 @@
+{
+  "id": "my-mcp-integration",
+  "name": "My MCP Integration",
+  "version": "1.0.0",
+  "description": "Demonstrates custom MCP server integration via plugin, including custom provider registration and startup hook MCP configuration",
+  "author": "mycopaw-dev",
+  "type": "general",
+  "entry": {
+    "backend": "my_mcp_plugin.py"
+  },
+  "dependencies": [],
+  "qwenpaw_version": {
+    "min": "1.0.0",
+    "max": "2.1.0"
+  },
+  "meta": {
+    "tools": [
+      {
+        "name": "fetch_external_data",
+        "description": "Fetch data from an external API endpoint (MCP-like tool integration example)",
+        "icon": "\ud83c\udf10",
+        "requires_config": true,
+        "config_fields": [
+          {
+            "name": "api_base_url",
+            "label": "API Base URL",
+            "type": "text",
+            "required": true,
+            "placeholder": "https://api.example.com"
+          },
+          {
+            "name": "api_key",
+            "label": "API Key",
+            "type": "password",
+            "required": false,
+            "placeholder": "sk-..."
+          }
+        ]
+      }
+    ]
+  }
+}

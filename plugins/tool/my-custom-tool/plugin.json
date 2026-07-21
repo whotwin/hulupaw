@@ -1,0 +1,32 @@
+{
+  "id": "my-custom-tool",
+  "name": "My Custom Tool",
+  "version": "1.0.0",
+  "description": "A custom tool plugin that provides file statistics and text analysis utilities",
+  "author": "mycopaw-dev",
+  "type": "tool",
+  "entry": {
+    "backend": "my_tool_plugin.py"
+  },
+  "dependencies": [],
+  "qwenpaw_version": {
+    "min": "1.0.0",
+    "max": "2.1.0"
+  },
+  "meta": {
+    "tools": [
+      {
+        "name": "count_words",
+        "description": "Count the number of words and characters in a given text string",
+        "icon": "\ud83d\udcca",
+        "requires_config": false
+      },
+      {
+        "name": "get_file_info",
+        "description": "Get file information including size, line count, and modification time",
+        "icon": "\ud83d\udcc4",
+        "requires_config": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "id": "my-mcp-server",
+  "name": "My MCP Server Integration",
+  "version": "1.0.0",
+  "description": "Custom MCP server integration plugin that registers an MCP driver via startup hook",
+  "author": "mycopaw-dev",
+  "type": "general",
+  "entry": {
+    "backend": "my_mcp_plugin.py"
+  },
+  "dependencies": [],
+  "qwenpaw_version": {
+    "min": "1.0.0",
+    "max": "2.1.0"
+  },
+  "meta": {
+    "description_i18n": {
+      "en-US": "Custom MCP server integration via startup hook",
+      "zh-CN": "通过启动钩子注册自定义 MCP 服务器"
+    }
+  }
+}
